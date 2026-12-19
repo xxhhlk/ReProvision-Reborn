@@ -831,6 +831,12 @@ static const NSTimeInterval RPVNetworkSettleInterval = 10.0;
     // Restart if prefs changed, or if the effective interval changed because
     // the app just published a new earliest expiry (far sleep applies now).
     NSTimeInterval effectiveInterval = [self _regularSigningInterval];
+    RPVDaemonDebugLog(@"daemon.prefs.reloaded", @{
+        @"heartbeat_hours": @(newInterval / 3600.0),
+        @"effective_interval_minutes": @(round(effectiveInterval / 60.0)),
+        @"earliest_expiry": RPVDaemonDebugDate([self getPreferenceKey:@"earliestExpiryDate"]),
+        @"auto_resign": newAutomaticResign ? @YES : @NO
+    });
     if (oldInterval != newInterval || effectiveInterval != newInterval)
         [self _restartSigningTimerWithInterval:effectiveInterval];
 }

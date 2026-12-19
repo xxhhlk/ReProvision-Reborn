@@ -580,8 +580,12 @@
     }
 
     NSDate *published = [[NSUserDefaults standardUserDefaults] objectForKey:@"earliestExpiryDate"];
-    if ([published isKindOfClass:[NSDate class]] && [published isEqualToDate:earliest])
+    if ([published isKindOfClass:[NSDate class]] && [published isEqualToDate:earliest]) {
+        // Value unchanged, but the daemon may have missed the earlier XPC on a
+        // cold start (its connection is not up yet), so ping it again.
+        [self requestPreferencesUpdate];
         return;
+    }
 
     [RPVResources setPreferenceValue:earliest forKey:@"earliestExpiryDate" withNotification:nil];
 }
