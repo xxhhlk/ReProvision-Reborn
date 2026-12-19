@@ -46,6 +46,7 @@
     }
     
     self.completionHandler = completionHandler;
+    self.lastSigningError = nil;
     
     [[RPVApplicationSigning sharedInstance] resignApplications:YES
                                         thresholdForExpiration:[RPVResources thresholdForResigning]
@@ -77,6 +78,7 @@
 - (void)applicationSigningDidEncounterError:(NSError *)error forBundleIdentifier:(NSString *)bundleIdentifier {}
 
 - (void)applicationSigningCompleteWithError:(NSError *)error {
+    self.lastSigningError = error;
     if (self.completionHandler)
         self.completionHandler();
 }

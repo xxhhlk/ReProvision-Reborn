@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.15 - 2026-12-19
+
+- **The daemon sleeps until a renewal is actually due.** The app publishes the earliest expiry of your signed apps, and the daemon waits until the first check of that cycle (capped at 48 hours) instead of waking the app every two hours. The signing timer is now a wall-clock dispatch timer, so a fire date missed while the device was asleep is handled correctly on wake.
+- **Background re-signing waits for a network.** The daemon no longer launches the app just to fail while offline: it waits for connectivity, signing itself waits up to 20 seconds for the network to come back after a wake, and repeated network failures back off (5/15/30/60 minutes). You are only notified after three consecutive network failures.
+- **The daemon keeps its own log.** `/var/mobile/Documents/ReProvision-Daemon.log` records timer scheduling, sleep durations, network state and signing outcomes, which were previously invisible because this device has no syslogd.
+- **Fixed the "force re-sign" switch being ignored.** The preference reader looked up `shouldForceResign` while the settings switch writes `forceResign`, so the switch never changed the behavior.
+- The sign-in log keeps one previous file (`.old`) when it rolls over instead of deleting it.
+
 ## v0.8.14 - 2026-12-19
 
 - **Default anisette server moved to `ani3.stikstore.app`.** The jkcoxson hosts stopped answering the v3 endpoints in December 2026, which made sign-in fail with -22410 again. Stikstore is listed first in the server picker.

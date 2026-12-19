@@ -14,4 +14,9 @@
 - (void)applicationRequestsDebuggingBackgroundSigning;
 - (void)applicationRequestsPreferencesUpdate;
 
+// Tells the daemon whether the last background signing pass failed only
+// because of the network, so it can wait for connectivity instead of sleeping
+// a full interval.
+- (void)applicationDidCompleteBackgroundSigningWithNetworkFailure:(BOOL)networkFailure;
+
 @end

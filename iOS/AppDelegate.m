@@ -11,7 +11,9 @@
 #import "RPVDaemonProtocol.h"
 #import "RPVNotificationManager.h"
 #import "RPVResources.h"
+#import "../Shared/include/RPVNetworkPath.h"
 
+#import "RPVApplication.h"
 #import "RPVApplicationDatabase.h"
 #import "RPVApplicationDetailController.h"
 #import "RPVIpaBundleApplication.h"
@@ -101,6 +103,7 @@
     if (![[NSFileManager defaultManager] fileExistsAtPath:@"/var/lib/dpkg/info/jp.soh.reprovision.list"]) exit(1);
 
     self.applicationIsActive = YES;
+    [self _publishEarliestExpiryToDaemon];
     if (self.pendingDaemonConnectionAlert) {
         [self _notifyDaemonFailedToConnect];
         self.pendingDaemonConnectionAlert = NO;
@@ -539,6 +542,10 @@
     }];
 
     [[RPVBackgroundSigningManager sharedInstance] attemptBackgroundSigningIfNecessary:^{
+        // Tell the daemon whether this pass failed only because of the network,
+        // so it can wait for connectivity instead of sleeping a full interval.
+        [self _reportBackgroundSigningResult:[RPVBackgroundSigningManager sharedInstance].lastSigningError];
+
         // Ask to remove our process assertion 5 seconds later, so that we can assume any notifications
         // have been scheduled.
 
@@ -550,6 +557,62 @@
             bgTask = UIBackgroundTaskInvalid;
         });
     }];
+}
+
+/// Publishes the soonest expiry among the managed apps so the daemon can sleep
+/// until the first check of the next renewal cycle instead of waking every heartbeat.
+- (void)_publishEarliestExpiryToDaemon {
+    NSString *teamID = [RPVResources getTeamID];
+    if (teamID.length == 0)
+        return;
+
+    NSMutableArray *applications = [NSMutableArray array];
+    NSDate *farFuture = [NSDate dateWithTimeIntervalSinceNow:60.0 * 60.0 * 24.0 * 365.0 * 10.0];
+    if (![[RPVApplicationDatabase sharedInstance] getApplicationsWithExpiryDateBefore:&applications andAfter:nil date:farFuture forTeamID:teamID])
+        return;
+
+    // No managed apps means nothing to renew; the daemon still caps how long it sleeps.
+    NSDate *earliest = [NSDate distantFuture];
+    for (RPVApplication *application in applications) {
+        NSDate *expiry = [application applicationExpiryDate];
+        if (expiry && [expiry compare:earliest] == NSOrderedAscending)
+            earliest = expiry;
+    }
+
+    NSDate *published = [[NSUserDefaults standardUserDefaults] objectForKey:@"earliestExpiryDate"];
+    if ([published isKindOfClass:[NSDate class]] && [published isEqualToDate:earliest])
+        return;
+
+    [RPVResources setPreferenceValue:earliest forKey:@"earliestExpiryDate" withNotification:nil];
+}
+
+/// After three network failures in a row the user is told once; the daemon is
+/// told either way so it can wait for connectivity or back off.
+- (void)_reportBackgroundSigningResult:(NSError *)signingError {
+    static NSString *const failureCountKey = @"consecutiveNetworkFailures";
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL networkFailure = RPVErrorIsNetworkFailure(signingError);
+
+    if (networkFailure) {
+        NSInteger count = [defaults integerForKey:failureCountKey] + 1;
+        [defaults setInteger:count forKey:failureCountKey];
+        if (count == 3) {
+            [self _sendBackgroundedNotificationWithTitle:@"No Network"
+                                                    body:@"Re-signing is waiting for a network connection and will resume automatically."
+                                                 isDebug:NO
+                                                isUrgent:YES
+                                      withNotificationID:@"noNetwork"];
+        }
+    } else {
+        [defaults removeObjectForKey:failureCountKey];
+    }
+
+    @try {
+        [[self.daemonConnection remoteObjectProxy] applicationDidCompleteBackgroundSigningWithNetworkFailure:networkFailure];
+    } @catch (NSException *exception) {
+        // Without the report the daemon simply waits for its normal interval.
+        NSLog(@"*** [ReProvision] :: Could not report signing result to the daemon: %@", exception);
+    }
 }
 
 - (void)daemonDidRequestCredentialsCheck {

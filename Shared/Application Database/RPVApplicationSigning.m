@@ -11,6 +11,7 @@
 #import "RPVApplication.h"
 #import "RPVApplicationDatabase.h"
 
+#import "../include/RPVNetworkPath.h"
 #import "SSZipArchive.h"
 
 /* Private headers */
@@ -87,8 +88,6 @@ static RPVApplicationSigning *sharedInstance;
         // 1. Do pre-flight checks.
         //////////////////////////////////////////////////////////////////////////////////////
 
-        // TODO: Network connectivity.
-
         // Update install queue with new applications list
         self.installQueue = [applications mutableCopy];
 
@@ -102,6 +101,24 @@ static RPVApplicationSigning *sharedInstance;
             NSError *error = [self _errorFromString:@"No applications need re-signing" errorCode:RPVErrorNoSigningRequired];
             for (id<RPVApplicationSigningProtocol> observer in [self.observers reverseObjectEnumerator]) {
                 [observer applicationSigningCompleteWithError:error];
+            }
+            return;
+        }
+
+        // Signing needs Apple's servers. After a wake the network can take a few
+        // seconds to come back, so wait briefly instead of failing at once. On
+        // failure the caller is told it was a network problem, which lets the
+        // daemon wait for connectivity and retry.
+        if (!RPVNetworkWaitUntilReachable(20.0)) {
+            self.installQueue = nil;
+            self.undertakingResignPipeline = NO;
+
+            NSError *networkError = [NSError errorWithDomain:NSURLErrorDomain
+                                                        code:NSURLErrorNotConnectedToInternet
+                                                    userInfo:@{NSLocalizedDescriptionKey:
+                                                                   @"No network connection. Re-signing will resume when the network is available."}];
+            for (id<RPVApplicationSigningProtocol> observer in [self.observers reverseObjectEnumerator]) {
+                [observer applicationSigningCompleteWithError:networkError];
             }
             return;
         }

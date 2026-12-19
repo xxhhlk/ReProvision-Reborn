@@ -14,6 +14,10 @@
 + (instancetype)sharedInstance;
 - (void)attemptBackgroundSigningIfNecessary:(void (^)(void))completionHandler;
 
+/// Error of the most recent background signing pass (nil when it succeeded or
+/// nothing needed signing). Read after the completion handler runs.
+@property (nonatomic, strong) NSError *lastSigningError;
+
 /**
  Checks if any applications need re-signing for the saved threshold.
  */

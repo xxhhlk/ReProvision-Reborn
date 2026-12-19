@@ -63,7 +63,13 @@ void RPV2FAWriteLog(NSString *message) {
         if ([fm fileExistsAtPath:path]) {
             NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
             if ([[attrs objectForKey:NSFileSize] unsignedLongLongValue] > 512 * 1024) {
-                [fm removeItemAtPath:path error:nil];
+                // Keep one previous log (same size cap) so a rare error is not
+                // lost when the file rolls over.
+                NSString *previousLogPath = [path stringByAppendingString:@".old"];
+                [fm removeItemAtPath:previousLogPath error:nil];
+                if (![fm moveItemAtPath:path toPath:previousLogPath error:nil]) {
+                    [fm removeItemAtPath:path error:nil];
+                }
             }
         }
         if ([fm fileExistsAtPath:path]) {
