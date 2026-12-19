@@ -22,6 +22,7 @@ void RPV2FAWriteLog(NSString *message);
 
 // Error definitions
 #define RPVInternalLoginError 5000
+#define RPVInternalAnisetteUnavailableError 5001
 #define RPVInternalLogin2FARequiredTrustedDeviceError 4010
 #define RPVInternalLogin2FARequiredSecondaryAuthError 4011
 #define RPVInternalLoginIncorrect2FACodeError 4012

@@ -118,15 +118,22 @@ NSString *const REProtocolVersion = @"QH65B2";
 
                 // 1100 means the stored token no longer matches the anisette
                 // identity, so every later request would fail the same way.
-                // Drop it and send the user back to the sign-in screen.
+                // Drop it and send the user back to the sign-in screen. If the
+                // request went out without anisette (server unreachable), the
+                // 1100 says nothing about the token, so keep the credentials.
                 id code = [plist objectForKey:@"resultCode"];
                 if (code && [code respondsToSelector:@selector(intValue)] && [code intValue] == 1100) {
-                    RPV2FAWriteLog(@"portal rejected the token (1100), clearing saved credentials");
+                    BOOL hadAnisette = [request.allHTTPHeaderFields[@"X-Apple-I-MD"] length] > 0;
+                    if (hadAnisette) {
+                        RPV2FAWriteLog(@"portal rejected the token (1100), clearing saved credentials");
 #if TARGET_OS_IOS
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [RPVResources userDidRequestAccountSignOut];
-                    });
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [RPVResources userDidRequestAccountSignOut];
+                        });
 #endif
+                    } else {
+                        RPV2FAWriteLog(@"portal 1100 without anisette headers (server unavailable), keeping credentials");
+                    }
                 }
             } else if (unpacked.length > 0) {
                 NSString *rawBody2 = [[NSString alloc] initWithData:unpacked encoding:NSUTF8StringEncoding];

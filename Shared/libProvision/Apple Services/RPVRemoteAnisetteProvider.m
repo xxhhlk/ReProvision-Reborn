@@ -19,7 +19,9 @@
 #include <corecrypto/ccdigest.h>
 #include <corecrypto/ccsha2.h>
 
-NSString *const RPVAnisetteDefaultServer = @"mac-ani.jkcoxson.com";
+// The jkcoxson hosts stopped answering /v3 in December 2026; Stikstore is
+// the one that still provisions and issues headers.
+NSString *const RPVAnisetteDefaultServer = @"ani3.stikstore.app";
 
 static NSString *const RPVAnisetteErrorDomain = @"jp.soh.reprovision.anisette";
 static NSString *const RPVAnisetteServerDefaultsKey = @"anisetteServerURL";

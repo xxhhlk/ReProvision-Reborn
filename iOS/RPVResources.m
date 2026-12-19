@@ -8,6 +8,7 @@
 #import "RPVResources.h"
 #import "AppDelegate.h"
 #import "SAMKeychain.h"
+#import "RPVRemoteAnisetteProvider.h"
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -91,7 +92,7 @@ static dispatch_once_t nanoRegistryOnceToken;
 + (NSString *)anisetteServerURL {
     NSString *url = [[NSUserDefaults standardUserDefaults] objectForKey:@"anisetteServerURL"];
     if (url.length == 0) {
-        return @"https://ani.jkcoxson.com";
+        return [@"https://" stringByAppendingString:RPVAnisetteDefaultServer];
     }
     return url;
 }
@@ -99,7 +100,7 @@ static dispatch_once_t nanoRegistryOnceToken;
 + (void)setAnisetteServerURL:(NSString *)url {
     NSString *trimmed = [url stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
-        trimmed = @"https://ani.jkcoxson.com";
+        trimmed = [@"https://" stringByAppendingString:RPVAnisetteDefaultServer];
     }
     [self setPreferenceValue:trimmed forKey:@"anisetteServerURL" withNotification:nil];
 }

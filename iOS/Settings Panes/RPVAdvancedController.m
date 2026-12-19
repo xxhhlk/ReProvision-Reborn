@@ -131,10 +131,10 @@
 - (NSArray *)anisetteServerURLs {
     if (_anisetteServerURLs == nil) {
         _anisetteServerURLs = @[
+            @"https://ani3.stikstore.app",
             @"https://mac-ani.jkcoxson.com",
             @"https://new.ani.sidestore.io",
             @"https://ani.jkcoxson.com",
-            @"https://ani3.stikstore.app",
         ];
     }
     return _anisetteServerURLs;

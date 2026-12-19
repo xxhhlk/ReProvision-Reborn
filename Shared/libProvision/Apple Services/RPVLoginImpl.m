@@ -333,6 +333,10 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
 // Keeps one adi_pb-backed identity for the whole app session.
 @property (nonatomic, strong) RPVRemoteAnisetteProvider *anisetteProvider;
 
+// Why the last remote anisette attempt failed. Surfaced to the user instead of
+// silently falling back to the device's unusable AuthKit anisette.
+@property (nonatomic, strong) NSError *lastAnisetteError;
+
 // Trusted phone number the current 2FA code was sent to, and how.
 @property (nonatomic, strong) NSString *twoFactorPhoneNumberID;
 @property (nonatomic, strong) NSString *twoFactorPhoneDeliveryMode;
@@ -435,10 +439,6 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
     return error;
 }
 
-- (void)_ensureAuthKitAvailable {
-    dlopen("/System/Library/PrivateFrameworks/AuthKit.framework/AuthKit", RTLD_NOW);
-}
-
 - (NSDictionary *)_remoteAnisetteHeaders {
     // The device's own AuthKit anisette is unusable here: AKD cannot reach its
     // ADI keys on this jailbreak, so every request comes back with the same
@@ -475,10 +475,14 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC));
 
     if (headers.count == 0) {
-        NSLog(@"[DIAG] remote anisette failed: %@, fallback to local", providerError.localizedDescription ?: @"timeout");
-        RPV2FAWriteLog([NSString stringWithFormat:@"anisette v3 failed: %@", providerError.localizedDescription ?: @"timeout"]);
+        NSString *reason = providerError.localizedDescription ?: @"timeout";
+        NSLog(@"[DIAG] remote anisette failed: %@", reason);
+        RPV2FAWriteLog([NSString stringWithFormat:@"anisette v3 failed: %@", reason]);
+        self.lastAnisetteError = [self createError:[NSString stringWithFormat:@"Anisette server unavailable (%@). Open Settings > Advanced and choose another Anisette Server.", reason]
+                                                  :RPVInternalAnisetteUnavailableError];
         return nil;
     }
+    self.lastAnisetteError = nil;
 
     NSString *clientInfo = headers[@"X-MMe-Client-Info"];
     if ([clientInfo isKindOfClass:[NSString class]] && clientInfo.length > 0) {
@@ -513,35 +517,11 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
 }
 
 - (NSDictionary *)_anisetteData {
-    NSDictionary *remoteHeaders = [self _remoteAnisetteHeaders];
-    if (remoteHeaders.count > 0) {
-        return remoteHeaders;
-    }
-    NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    formatter.calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
-    formatter.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
-    formatter.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss'Z'";
-    NSString *dateString = [formatter stringFromDate:[NSDate date]];
-
-    [self _ensureAuthKitAvailable];
-
-    Class AKAppleIDSession = NSClassFromString(@"AKAppleIDSession");
-    NSDictionary *headers = [[[AKAppleIDSession alloc] initWithIdentifier:@"com.apple.gs.xcode.auth"] appleIDHeadersForRequest:nil];
-    
-    NSMutableDictionary *result = [NSMutableDictionary dictionary];
-    
-    [result setObject:dateString forKey:@"X-Apple-I-Client-Time"];
-    [result setObject:NSLocale.currentLocale.localeIdentifier forKey:@"X-Apple-Locale"];
-    [result setObject:NSTimeZone.localTimeZone.abbreviation forKey:@"X-Apple-I-TimeZone"];
-    
-    [headers enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
-        [result setObject:value forKey:key];
-    }];
-    
-    [result setObject:self.clientInfoOverride forKey:@"X-MMe-Client-Info"];
-
-    return result;
+    // Only the remote (v3) anisette is usable here. The device's own AuthKit
+    // anisette is broken on this jailbreak (AKD cannot reach its ADI keys), so
+    // falling back to it just makes Apple answer -22410. When the server cannot
+    // be reached, return nil and let the caller surface lastAnisetteError.
+    return [self _remoteAnisetteHeaders];
 }
 
 - (NSDictionary *)_deviceData {
@@ -549,32 +529,7 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
         // Remote anisette already carries its own device id / serial; do not override.
         return [NSDictionary dictionary];
     }
-    // Note: X-Apple-I-PRK is also sent, however it's a password reset key which (I think) may not always
-    // be present even in genuine requests. It requires another account on device. So let's not include
-    // it for now.
-    //
-    // In fact, the only X-whatever key required here is the device X-Mme-Device-Id
-    // (which I believe must match that of a provisioned device)
-
-    [self _ensureAuthKitAvailable];
-    
-    AKDevice *device = [NSClassFromString(@"AKDevice") currentDevice];
-    
-    NSMutableDictionary *result = [NSMutableDictionary dictionary];
-    
-    if (device.uniqueDeviceIdentifier)
-        [result setObject:device.uniqueDeviceIdentifier forKey:@"X-Mme-Device-Id"];
-    
-    if ([device respondsToSelector:@selector(MLBSerialNumber)] && device.MLBSerialNumber)
-        [result setObject:device.MLBSerialNumber forKey:@"X-Apple-I-MLB"];
-    
-    if ([device respondsToSelector:@selector(ROMAddress)] && device.ROMAddress)
-        [result setObject:device.ROMAddress forKey:@"X-Apple-I-ROM"];
-    
-    if (device.serialNumber)
-        [result setObject:device.serialNumber forKey:@"X-Apple-I-SRL-NO"];
-    
-    return result;
+    return nil;
 }
 
 - (NSDictionary*)defaultRequestHeaders {
@@ -852,8 +807,19 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
         @"X-Xcode-Version": RPVGrandSlamXcodeVersion,
     } mutableCopy];
     
-    [httpHeaders addEntriesFromDictionary:[self _anisetteData]];
-    [httpHeaders addEntriesFromDictionary:[self _deviceData]];
+    NSDictionary *anisette = [self _anisetteData];
+    if (anisette.count == 0) {
+        NSError *error = self.lastAnisetteError ?: [self createError:@"Anisette server unavailable" :RPVInternalAnisetteUnavailableError];
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            completion(error);
+        });
+        return;
+    }
+    [httpHeaders addEntriesFromDictionary:anisette];
+    NSDictionary *device = [self _deviceData];
+    if (device.count > 0) {
+        [httpHeaders addEntriesFromDictionary:device];
+    }
     
     [httpHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
         [request setValue:value forHTTPHeaderField:key];
@@ -909,7 +875,14 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
     }
     self.anisetteProvider.identityPinned = NO;
     @synchronized (self) { RPVAnisetteHeaders = nil; RPVAnisetteFetchedAt = nil; }
-    
+
+    // Fail fast with a clear message when the anisette server is unreachable,
+    // instead of falling back to the device's unusable anisette (-22410).
+    if ([self _remoteAnisetteHeaders].count == 0) {
+        completionHandler(self.lastAnisetteError ?: [self createError:@"Anisette server unavailable" :RPVInternalAnisetteUnavailableError], nil, nil, nil);
+        return;
+    }
+
     // Ensure lookup URLs are populated first
     [self initialiseLookup:^(NSError *error) {
         if (error) {
@@ -925,8 +898,16 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
                 @"prkgen": @YES,
                 @"svct": @"iCloud",
             }.mutableCopy;
-            [clientData addEntriesFromDictionary:[self _anisetteData]];
-            [clientData addEntriesFromDictionary:[self _deviceData]];
+            NSDictionary *anisetteData = [self _anisetteData];
+            if (anisetteData.count == 0) {
+                completionHandler(self.lastAnisetteError ?: [self createError:@"Anisette server unavailable" :RPVInternalAnisetteUnavailableError], nil, nil, nil);
+                return;
+            }
+            [clientData addEntriesFromDictionary:anisetteData];
+            NSDictionary *deviceData = [self _deviceData];
+            if (deviceData.count > 0) {
+                [clientData addEntriesFromDictionary:deviceData];
+            }
 
             ccsrp_const_gp_t gp = ccsrp_gp_rfc5054_2048();
             
@@ -1368,7 +1349,7 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
                                                          userIdentity:userIdentity
                                                             idmsToken:token];
     if (!request) {
-        completionHandler([self createError:@"The Apple authentication session is incomplete" :RPVInternalLoginError], nil);
+        completionHandler(self.lastAnisetteError ?: [self createError:@"The Apple authentication session is incomplete" :RPVInternalLoginError], nil);
         return;
     }
 
@@ -1660,8 +1641,15 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
         @"X-Apple-Identity-Token": encodedIdentityToken,
     } mutableCopy];
 
-    [headers addEntriesFromDictionary:[self _anisetteData]];
-    [headers addEntriesFromDictionary:[self _deviceData]];
+    NSDictionary *anisette = [self _anisetteData];
+    if (anisette.count == 0) {
+        return nil;
+    }
+    [headers addEntriesFromDictionary:anisette];
+    NSDictionary *device = [self _deviceData];
+    if (device.count > 0) {
+        [headers addEntriesFromDictionary:device];
+    }
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:URL];
     [headers enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
@@ -1682,7 +1670,7 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
 
 - (void)_performTwoFactorCodeRequest:(NSMutableURLRequest *)request completion:(void (^)(NSError *error))completionHandler {
     if (!request) {
-        completionHandler([self createError:@"The Apple authentication request could not be created" :RPVInternalLoginError]);
+        completionHandler(self.lastAnisetteError ?: [self createError:@"The Apple authentication request could not be created" :RPVInternalLoginError]);
         return;
     }
 
@@ -1774,8 +1762,16 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
         @"X-Apple-Identity-Token": encodedIdentityToken,
     } mutableCopy];
     
-    [httpHeaders addEntriesFromDictionary:[self _anisetteData]];
-    [httpHeaders addEntriesFromDictionary:[self _deviceData]];
+    NSDictionary *anisette = [self _anisetteData];
+    if (anisette.count == 0) {
+        completionHandler(self.lastAnisetteError ?: [self createError:@"Anisette server unavailable" :RPVInternalAnisetteUnavailableError]);
+        return;
+    }
+    [httpHeaders addEntriesFromDictionary:anisette];
+    NSDictionary *device = [self _deviceData];
+    if (device.count > 0) {
+        [httpHeaders addEntriesFromDictionary:device];
+    }
     
     [httpHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
         [request setValue:value forHTTPHeaderField:key];
@@ -1829,7 +1825,7 @@ static NSString *RPVNormalizedVerificationCode(NSString *code) {
                                                          userIdentity:userIdentity
                                                             idmsToken:token];
     if (!request) {
-        completionHandler([self createError:@"The Apple authentication request could not be created" :RPVInternalLoginError]);
+        completionHandler(self.lastAnisetteError ?: [self createError:@"The Apple authentication request could not be created" :RPVInternalLoginError]);
         return;
     }
 

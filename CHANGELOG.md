@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.14 - 2026-12-19
+
+- **Default anisette server moved to `ani3.stikstore.app`.** The jkcoxson hosts stopped answering the v3 endpoints in December 2026, which made sign-in fail with -22410 again. Stikstore is listed first in the server picker.
+- **No silent fallback to the device's AuthKit anisette.** When the anisette server cannot be reached, sign-in stops with a clear "Anisette server unavailable" message instead of sending Apple a broken attestation and reporting -22410.
+- **A portal 1100 no longer clears the credentials while the anisette server is down.** If a developer portal request went out without anisette headers, the 1100 says nothing about the token, so the saved credentials are kept.
+
 ## v0.8.13 - 2026-11-26
 
 - **Fixed an app that signed fine but never showed up under its developer** in Settings → General → Profiles & Device Management. An App ID is matched by name as well as by identifier, and its identifier cannot be changed once the entry exists, so an entry that had drifted (the team suffix applied twice) kept handing out a profile for an app id nobody has. Such an entry is now deleted and recreated with the identifier the binary is actually signed with.

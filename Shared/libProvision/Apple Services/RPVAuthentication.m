@@ -13,7 +13,6 @@
 
 @interface RPVAuthentication ()
 
-@property (nonatomic, strong) AKAppleIDSession* appleIDSession;
 @property (nonatomic, strong) RPVLoginImpl *loginImpl;
 @property (nonatomic, strong) RPVLoginFallbackImpl *fallbackImpl;
 
@@ -236,30 +235,13 @@
 
 - (NSDictionary*)appleIDHeadersForRequest:(NSURLRequest*)request {
     // Developer Services binds the session to the anisette identity that minted
-    // the token. Sending the device's own anisette here (which on this jailbreak
-    // is also a static, unusable one) makes Apple answer "Your session has
-    // expired", so reuse exactly what the login used.
+    // the token, so reuse exactly what the login used. There is no fallback to
+    // the device's own AuthKit anisette: on this jailbreak it is a static,
+    // unusable one, and sending it only makes Apple answer -22410 / 1100.
     NSDictionary *anisette = [self.loginImpl currentAnisetteHeaders];
-    if (anisette.count > 0) {
-        NSMutableDictionary *result = [anisette mutableCopy];
-        [result setObject:@"com.apple.gs.xcode.auth" forKey:@"X-Apple-App-Info"];
-        [result setObject:self.loginImpl.clientInfoOverride forKey:@"X-MMe-Client-Info"];
-        return result;
-    }
-
-    if (!self.appleIDSession){
-        self.appleIDSession = [[AKAppleIDSession alloc] initWithIdentifier:@"com.apple.gs.xcode.auth"];
-    }
-
-    NSMutableDictionary *result = [[self.appleIDSession appleIDHeadersForRequest:request] mutableCopy];
-    if (!result) {
-        result = [NSMutableDictionary dictionary];
-    }
-
-    // Override some auth parameters
+    NSMutableDictionary *result = anisette.count > 0 ? [anisette mutableCopy] : [NSMutableDictionary dictionary];
     [result setObject:@"com.apple.gs.xcode.auth" forKey:@"X-Apple-App-Info"];
     [result setObject:self.loginImpl.clientInfoOverride forKey:@"X-MMe-Client-Info"];
-
     return result;
 }
 
