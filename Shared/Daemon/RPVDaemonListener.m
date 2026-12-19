@@ -828,9 +828,11 @@ static const NSTimeInterval RPVNetworkSettleInterval = 10.0;
         return;
     }
 
-    // Restart if prefs changed!
-    if (oldInterval != newInterval)
-        [self _restartSigningTimerWithInterval:newInterval];
+    // Restart if prefs changed, or if the effective interval changed because
+    // the app just published a new earliest expiry (far sleep applies now).
+    NSTimeInterval effectiveInterval = [self _regularSigningInterval];
+    if (oldInterval != newInterval || effectiveInterval != newInterval)
+        [self _restartSigningTimerWithInterval:effectiveInterval];
 }
 
 //////////////////////////////////////////////////////////////////////////
